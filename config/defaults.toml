@@ -1,0 +1,42 @@
+# Shared defaults of the Python (olp_index.config) and R (scripts/config.R) code.
+# Machine-specific folders are NOT set here: copy config/local.example.toml to config/local.toml (git-ignored) and
+# set them there, or export OLP_DATA_DIR / OLP_GV_DIR. File paths below are relative to those folders.
+
+[paths]
+data_dir = ""                                              # OLP data folder (local.toml / OLP_DATA_DIR)
+gv_dir = ""                                                # SMDI calculator reference data (local.toml / OLP_GV_DIR)
+counts = "merged/counts_merged.csv"                        # under data_dir: raw counts, taxa x samples
+metadata = "merged/metadata_merged.csv"                    # under data_dir
+original_counts = "Full count table.csv"                   # under data_dir: original submission tables
+original_metadata = "metadata.csv"
+smdi_upload = "merged/smdi_online_simple_ids_400KB_20261127"  # under data_dir: make_smdi_upload.py output
+smdi_data = "smdi_data"                                    # under gv_dir
+smdi_reference = "merged_counts/final/smdi_online_simple_ids_400KB_20261014"  # under gv_dir
+
+[rf]  # MicrobiomeAnalyst RF replica (scripts/ma_rf_tune.R, run by rf_tune.py / cross_type.py)
+docker_image = "olp-rf:1.0"   # docker build -f docker/rf.Dockerfile -t olp-rf:1.0 docker/
+min_count = 4                 # prevalence filter: count >= min_count in >= prevalence of the training samples
+prevalence = 0.1
+iqr = 0.0
+ntree = 2000
+mtry = 0                      # 0 = floor(sqrt(n features))
+seed = 123456                 # set.seed before every forest (MicrobiomeAnalyst's)
+cores = 16
+
+[rf_tune]  # default tuning grid of rf_tune.py
+mtry = [0, 10, 15, 20, 30, 50, 75]
+cuts = ["0", "0.00025", "0.0005", "0.00075", "0.001", "0.00125", "0.0015", "0.002",
+        "top10", "top15", "top20", "top25", "top30", "top40", "top50", "top75"]
+repeats = 3
+
+[cv]  # subject-grouped, status-stratified folds of the training samples (RF; the LR reuses them)
+k = 5
+fold_seed = 42
+
+[ds]
+cut = 0.0005                  # DS = MDA > cut (run_exp_best_pipeline.sh)
+clr_pseudocount = 0.5         # CLR of the DS index / LR: log(count + 0.5) - per-sample mean
+
+[lr]
+grid = "scripts/configs/grid_params_lr_wide.json"   # lasso 1e-3..1e3, ridge 1e-5..1e3, half-log steps
+metric = "roc_auc"
