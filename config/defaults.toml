@@ -1,6 +1,5 @@
-# Shared defaults of the Python (olp_index.config) and R (scripts/config.R) code.
-# Machine-specific folders are NOT set here: copy config/local.example.toml to config/local.toml (git-ignored) and
-# set them there, or export OLP_DATA_DIR / OLP_GV_DIR. File paths below are relative to those folders.
+# Configs to reproduce results
+# Data folders come from config/local.toml (paths.data_dir, paths.gv_dir), file names from config/defaults.toml.
 
 [paths]
 data_dir = ""                                              # OLP data folder (local.toml / OLP_DATA_DIR)
@@ -13,30 +12,47 @@ smdi_upload = "merged/smdi_online_simple_ids_400KB_20261127"  # under data_dir: 
 smdi_data = "smdi_data"                                    # under gv_dir
 smdi_reference = "merged_counts/final/smdi_online_simple_ids_400KB_20261014"  # under gv_dir
 
-[rf]  # MicrobiomeAnalyst RF replica (scripts/ma_rf_tune.R, run by rf_tune.py / cross_type.py)
-docker_image = "olp-rf:1.0"   # docker build -f docker/rf.Dockerfile -t olp-rf:1.0 docker/
-min_count = 4                 # prevalence filter: count >= min_count in >= prevalence of the training samples
-prevalence = 0.1
-iqr = 0.0
-ntree = 2000
-mtry = 0                      # 0 = floor(sqrt(n features))
-seed = 123456                 # set.seed before every forest (MicrobiomeAnalyst's)
-cores = 16
+[split]
+ratio = "75:25"                 # train : test, column split_75_25 (1 = train, 2 = test, 0 = excluded)
+seed = 42                       # subject shuffle per stratum (Type x BioProject x Status)
+# mucosa controls of this project: test = exactly the ones in test of the original submission ("Original Set" = 2)
+fixed_test_controls = { Type = "Mucosa", BioProject = "PRJNA1043432", Status = "Control" }
+# samples set to 0 (never trained on, never scored)
+exclude = [{ Type = "Saliva", BioProject = "PRJNA266382", Status = "Control" }]
 
-[rf_tune]  # default tuning grid of rf_tune.py
-mtry = [0, 10, 15, 20, 30, 50, 75]
-cuts = ["0", "0.00025", "0.0005", "0.00075", "0.001", "0.00125", "0.0015", "0.002",
-        "top10", "top15", "top20", "top25", "top30", "top40", "top50", "top75"]
-repeats = 3
-
-[cv]  # subject-grouped, status-stratified folds of the training samples (RF; the LR reuses them)
+[cv]                            # subject-grouped, status-stratified folds of the training samples
 k = 5
+repeats = 3                     # repeat r uses fold seed fold_seed + r
 fold_seed = 42
 
+[rf]                            # MicrobiomeAnalyst RF replica (R, randomForest 4.7-1.2 in docker image olp-rf:1.0)
+prevalence = [0.1]              # keep taxa with count >= min_count in >= prevalence of the forest's training samples
+iqr = [0.0]
+ntree = [1000, 3000]
+mtry = [0, 10, 15, 30, 75]      # 0 = floor(sqrt(n features))
+min_count = 4
+seed = 123456                   # set.seed before every forest
+cores = 16
+docker_image = "olp-rf:1.0"
+rscript = "docker"              # or a path to Rscript with randomForest 4.7-1.2 installed
+
 [ds]
-cut = 0.0005                  # DS = MDA > cut (run_exp_best_pipeline.sh)
-clr_pseudocount = 0.5         # CLR of the DS index / LR: log(count + 0.5) - per-sample mean
+# DS = taxa with MDA > cut; tuned for the index (and for the cross-niche LRs) by mean CV AUROC
+cuts = ["0.0005", "0.001", "0.0015", "0.002", "0.0025", "0.003"]
+clr_pseudocount = 0.5           # CLR = log(count + 0.5) - per-sample mean over all taxa
 
 [lr]
-grid = "scripts/configs/grid_params_lr_wide.json"   # lasso 1e-3..1e3, ridge 1e-5..1e3, half-log steps
-metric = "roc_auc"
+grid = "scripts/configs/grid_params_lr_wide.json"  # C grid: lasso 1e-3..1e3, ridge 1e-5..1e3, half-log steps
+penalties = ["ridge", "lasso"]
+# same-niche LRs (mucosa -> mucosa, saliva -> saliva, mix -> mix) keep the DS of the index (only C is tuned);
+# cross-niche LRs tune RF setting x DS cut x C
+fix_same_niche = true
+
+[smdi]
+cut = 0.3                       # SMDI species at MeanDecreaseGini >= cut (Species_imp table of the SMDI authors)
+
+[report]
+n_boot = 2000                   # bootstrap resamples of the AUROC CI
+seed = 0                        # one generator, consumed in the order of overview.csv
+metadata_columns = ["BioProject", "Country", "Status", "Type", "Group", "subject_id", "subject_n_samples",
+                    "run_accession", "sample_accession", "experiment_accession", "instrument_model", "library_layout"]
