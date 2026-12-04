@@ -33,7 +33,7 @@ clr_transform <- function(x) {
 }
 
 run_rf_train_and_fit <- function(i) {
-    set.seed(seed)
+    
     p <- params[i, ]
     s <- samples[samples$job == p$job, ]
     training_samples <- s[s$role == "train", ]
@@ -43,9 +43,9 @@ run_rf_train_and_fit <- function(i) {
     d <- variance_filter(d[rowSums(d >= min_count) >= p$prevalence * ncol(d), , drop = FALSE], p$iqr)
     x <- t(apply(d, 2, clr_transform))
     mtry <- ifelse(p$mtry == 0, floor(sqrt(ncol(x))), min(p$mtry, ncol(x)))
-
     cls <- factor(training_samples$label, levels = levels)
-    
+
+    set.seed(seed)
     rf <- randomForest(x, cls, ntree = p$ntree, mtry = mtry, importance = TRUE)
     mda <- rf$importance[, "MeanDecreaseAccuracy"]
     imp <- data.frame(job = p$job, feature = names(mda), mda = mda, oob_error = tail(rf$err.rate[, "OOB"], 1),
@@ -62,8 +62,11 @@ run_rf_train_and_fit <- function(i) {
 # The parallelized main job
 t0 <- Sys.time()
 res <- mclapply(seq_len(nrow(params)), run_rf_train_and_fit, mc.cores = cores, mc.preschedule = FALSE)
-bad <- vapply(res, inherits, logical(1), "try-error")
-if (any(bad)) stop("failed jobs: ", paste(params$job[bad], collapse = ", "), "\n", as.character(res[[which(bad)[1]]]))
+is_bad <- vapply(res, inherits, logical(1), "try-error")
+if (any(is_bad)) {
+    stop("failed jobs: ", paste(params$job[is_bad], collapse = ", "), "\n", as.character(res[[which(is_bad)[1]]]))
+}
+
 write.csv(do.call(rbind, lapply(res, `[[`, "imp")), paste0(prefix, "_importance.csv"), row.names = FALSE)
 write.csv(do.call(rbind, lapply(res, `[[`, "pred")), paste0(prefix, "_pred.csv"), row.names = FALSE)
 cat(sprintf("%d forests in %.1f min\n", nrow(params), as.numeric(difftime(Sys.time(), t0, units = "mins"))))
