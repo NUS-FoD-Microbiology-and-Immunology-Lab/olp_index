@@ -1,16 +1,13 @@
 # Configs to reproduce results
-# Data folders come from config/local.toml (paths.data_dir, paths.gv_dir), file names from config/defaults.toml.
+# Data folders come from config/local.toml (paths.data_dir, paths.results_dir), file names from config/defaults.toml.
 
 [paths]
 data_dir = ""                                              # OLP data folder (local.toml / OLP_DATA_DIR)
-gv_dir = ""                                                # SMDI calculator reference data (local.toml / OLP_GV_DIR)
+results_dir = "results"                                    # CLI output root (local.toml / OLP_RESULTS_DIR)
 counts = "merged/counts_merged.csv"                        # under data_dir: raw counts, taxa x samples
 metadata = "merged/metadata_merged.csv"                    # under data_dir
 original_counts = "Full count table.csv"                   # under data_dir: original submission tables
 original_metadata = "metadata.csv"
-smdi_upload = "merged/smdi_online_simple_ids_400KB_20261127"  # under data_dir: make_smdi_upload.py output
-smdi_data = "smdi_data"                                    # under gv_dir
-smdi_reference = "merged_counts/final/smdi_online_simple_ids_400KB_20261014"  # under gv_dir
 
 [split]
 ratio = "75:25"                 # train : test, column split_75_25 (1 = train, 2 = test, 0 = excluded)
@@ -41,15 +38,11 @@ rscript = "docker"              # or a path to Rscript with randomForest 4.7-1.2
 cuts = ["0.0005", "0.001", "0.0015", "0.002", "0.0025", "0.003"]
 clr_pseudocount = 0.5           # CLR = log(count + 0.5) - per-sample mean over all taxa
 
-[lr]
-grid = "scripts/configs/grid_params_lr_wide.json"  # C grid: lasso 1e-3..1e3, ridge 1e-5..1e3, half-log steps
-penalties = ["ridge", "lasso"]
-# same-niche LRs (mucosa -> mucosa, saliva -> saliva, mix -> mix) keep the DS of the index (only C is tuned);
-# cross-niche LRs tune RF setting x DS cut x C
-fix_same_niche = true
-
-[smdi]
-cut = 0.3                       # SMDI species at MeanDecreaseGini >= cut (Species_imp table of the SMDI authors)
+[lr]                            # standardiser -> ridge LR, class_weight "balanced"; only C is tuned (same folds as [cv])
+C = [1e-5, 3.1622776601683795e-5, 1e-4, 3.1622776601683794e-4, 1e-3, 3.1622776601683794e-3, 1e-2,
+     3.162277660168379e-2, 0.1, 0.31622776601683794, 1.0, 3.1622776601683795, 10.0, 31.622776601683793, 100.0,
+     316.22776601683796, 1000.0]
+max_iter = 5000
 
 [report]
 n_boot = 2000                   # bootstrap resamples of the AUROC CI

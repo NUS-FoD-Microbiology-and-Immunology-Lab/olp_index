@@ -1,61 +1,45 @@
+"""Defaults for the CLI: config/defaults.toml, overridden by config/local.toml (git-ignored), an optional --config
+file, then the env vars in ENV."""
+from __future__ import annotations
+
 import os
-import sys
 import tomllib
 from pathlib import Path
-from dataclasses import dataclass
 
-ROOT = Path(__file__).resolve().parents[2]  # repository root
+ROOT = Path(__file__).resolve().parents[2]  # repository root (editable install)
 CONFIG_DIR = ROOT / "config"
+ENV = {"data_dir": "OLP_DATA_DIR", "results_dir": "OLP_RESULTS_DIR"}
 
 
+def _merge(base: dict, extra: dict) -> dict:
+    out = dict(base)
+    for k, v in extra.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
 
-def load_config() -> dict:
+
+def load_config(extra: Path | None = None) -> dict:
     cfg = tomllib.loads((CONFIG_DIR / "defaults.toml").read_text())
-    local = CONFIG_DIR / "local.toml"
-    if local.exists():
-        cfg = _merge(cfg, tomllib.loads(local.read_text()))
+    for path in (CONFIG_DIR / "local.toml", extra):
+        if path is not None and path.exists():
+            cfg = _merge(cfg, tomllib.loads(path.read_text()))
     for key, var in ENV.items():
         if os.environ.get(var):
             cfg["paths"][key] = os.environ[var]
     return cfg
 
 
-@dataclass(frozen=True)
-class Settings:
-    split: dict
-    cv: dict
-    rf: dict
-    ds: dict
-    lr: dict
-    smdi: dict
-    report: dict
+def data_file(cfg: dict, key: str) -> Path | None:
+    """[paths] entry under data_dir, e.g. data_file(cfg, "counts"); None if data_dir is not set."""
+    root = cfg["paths"]["data_dir"]
+    return Path(root) / cfg["paths"][key] if root else None
 
-    @classmethod
-    def load(cls, path: Path = DEFAULT_SETTINGS) -> Settings:
-        return cls(**tomllib.loads(Path(path).read_text()))
 
-    @property
-    def split_column(self) -> str:
-        a, b = self.split["ratio"].split(":")
-        return f"split_{a}_{b}"
+def results_dir(cfg: dict) -> Path:
+    return Path(cfg["paths"].get("results_dir") or "results")
 
-    @property
-    def test_fraction(self) -> float:
-        a, b = map(int, self.split["ratio"].split(":"))
-        return b / (a + b)
 
-    @property
-    def cuts(self) -> list[str]:
-        return [str(c) for c in self.ds["cuts"]]
-
-    def rf_grid(self) -> pd.DataFrame:
-        """Every RF setting (prevalence x iqr x ntree x mtry), numbered p000, p001, ..."""
-        grid = pd.DataFrame(list(itertools.product(*(self.rf[k] for k in RF_PARAMS))), columns=RF_PARAMS)
-        grid.insert(0, "param_id", [f"p{i:03d}" for i in range(len(grid))])
-        return grid
-
-    def lr_grid(self) -> dict[str, dict]:
-        """{name: {"regularization": ridge | lasso, "C": ...}} of the C grid, penalties of [lr] penalties only."""
-        path = Path(self.lr["grid"])
-        params = json.loads((path if path.is_absolute() else ROOT / path).read_text())["params"]
-        return {k: v for k, v in params.items() if v["regularization"] in self.lr["penalties"]}
+def split_column(cfg: dict) -> str:
+    """Metadata column of the train / test split: ratio "75:25" -> split_75_25 (1 = train, 2 = test, 0 = excluded)."""
+    a, b = cfg["split"]["ratio"].split(":")
+    return f"split_{a}_{b}"
