@@ -1,11 +1,12 @@
-import pandas as pd
-import numpy as np
-
+from __future__ import annotations
 import warnings
 from pathlib import Path
 from dataclasses import dataclass
 from typing import List, Optional, Tuple, Union, Literal, Mapping
 
+import pandas as pd
+import numpy as np
+from sklearn.metrics import roc_auc_score
 
 
 def to_clr(counts: pd.DataFrame, 
@@ -20,7 +21,6 @@ def to_clr(counts: pd.DataFrame,
     p = rel[rel > 0].min().min() / 2
     lg = np.log(rel + p)
     return lg - lg.mean()
-
 
 
 @dataclass(frozen=True)
@@ -43,8 +43,14 @@ class Index:
     @classmethod
     def from_ds(cls, ds: pd.DataFrame, name: str = "OLP_index") -> "Index":
         """From a ds.csv table (index = feature, column direction: OLP-enriched / control-enriched)."""
-        return cls(tuple(ds.index[ds.direction == "OLP-enriched"]), tuple(ds.index[ds.direction == "control-enriched"]),
-                   name, "OLP_enriched", "control_enriched")
+        if "direction" not in ds:
+            raise ValueError("DS table needs a 'direction' column (OLP-enriched / control-enriched)")
+        if unknown := set(ds.direction) - {"OLP-enriched", "control-enriched"}:
+            raise ValueError(f"unknown DS directions {sorted(unknown)}, expected OLP-enriched / control-enriched")
+        return cls(tuple(ds.index[ds.direction == "OLP-enriched"]), 
+                   tuple(ds.index[ds.direction == "control-enriched"]),
+                   name, 
+                   "OLP_enriched", "control_enriched")
 
     @classmethod
     def from_importance(cls, table: pd.DataFrame, cut: float, importance: str, up_col: str, down_col: str,
@@ -56,19 +62,16 @@ class Index:
         up = sel[up_col] > sel[down_col]
         return cls(tuple(sel.index[up]), tuple(sel.index[~up]), name, up_label, down_label)
 
-    @classmethod
-    def from_smdi_markers(cls, markers: pd.DataFrame, name: str = "SMDI") -> "Index":
-        """From the calculator's marker list (columns Type: Dysbiosis / Normobiosis, name)."""
-        return cls(tuple(markers.name[markers.Type == "Dysbiosis"]), tuple(markers.name[markers.Type == "Normobiosis"]),
-                   name, "dysbiosis", "normobiosis")
-
-    def calc(self, abundance: pd.DataFrame, unit: Literal["count", "clr"] = "count",
-             pseudocount: Literal["count", "sample", "table"] = "count", zero_fill: bool = True,
+    def calc(self, 
+             abundance: pd.DataFrame, 
+             unit: Literal["count", "clr"] = "count",
+             pseudocount: Literal["count", "sample", "table"] = "count", 
+             zero_fill: bool = True,
              rename: Mapping[str, str] | None = None) -> pd.DataFrame:
         """Per sample: <up>_CLR_mean, <down>_CLR_mean, <name>, n_markers_in_table.
 
         abundance: taxa x samples, counts (unit "count") or CLR values (unit "clr").
-        rename: taxon name -> marker name (e.g. the SMDI calculator names); rows mapping to one name are summed (counts).
+        rename: taxon name -> marker name; rows mapping to one name are summed (counts).
         zero_fill: markers absent from the table are added as zero-count rows before the CLR (the calculator);
         otherwise they are left out of their group mean. An empty group contributes 0 (as ds_index.index_values).
         """
