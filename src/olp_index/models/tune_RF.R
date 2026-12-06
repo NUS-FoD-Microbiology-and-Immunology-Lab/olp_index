@@ -10,6 +10,7 @@ prefix <- args[4]
 min_count <- as.numeric(args[5])
 seed <- as.numeric(args[6])
 cores <- as.integer(args[7])
+save_models <- length(args) >= 8 && args[8] == "1"  # <prefix>_model_<row>.rds
 
 levels <- sort(unique(samples$label))
 
@@ -18,7 +19,7 @@ variance_filter <- function (nums, q) {
     vars <- apply(nums, 1, var, na.rm = TRUE)
     nums <- nums[!(is.na(vars) | vars == 0), , drop = FALSE]
     if (q == 0) {
-        return(d)
+        return(nums)
     }
     ranks <- rank(-apply(nums, 1, IQR, na.rm = TRUE), ties.method = "first")
     nums[ranks < nrow(nums) * (1 - q), , drop = FALSE]
@@ -50,6 +51,7 @@ run_rf_train_and_fit <- function(i) {
     mda <- rf$importance[, "MeanDecreaseAccuracy"]
     imp <- data.frame(job = p$job, feature = names(mda), mda = mda, oob_error = tail(rf$err.rate[, "OOB"], 1),
                         n_features = ncol(x), mtry_used = mtry, check.names = FALSE)
+    if (save_models) saveRDS(rf, sprintf("%s_model_%d.rds", prefix, i))
     pred <- NULL
     if (nrow(predicted_samples) > 0) {
         xp <- t(apply(counts[rownames(d), predicted_samples$sample, drop = FALSE], 2, clr_transform))

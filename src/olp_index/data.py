@@ -3,7 +3,7 @@ import numpy as np
 from sklearn.model_selection import StratifiedGroupKFold
 
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import List, Optional, Tuple, Union, Literal
 import warnings
 
@@ -53,11 +53,13 @@ def _validate_data(dataset: "Dataset"):
 class Dataset:
     abundance: pd.DataFrame
     metadata: pd.DataFrame
+    split_column: str
     label_name: str = "Status"
     pos_label: Optional[str] = "OLP"
     on_mismatch: str = "raise"
     classes: Optional[np.ndarray] = None
     sample_order: str = "abundance"
+    clr_pseudocount: float = 0.5
 
     def __post_init__(self):
         _validate_data(self)
@@ -70,12 +72,12 @@ class Dataset:
         return self.abundance.T
 
     @property
-    def y(self) -> np.ndarray:
+    def y(self) -> pd.Series:
         # labels encoded as 0..n_classes-1 following self.classes (pos_label -> 1)
         y = pd.Index(self.classes).get_indexer(self.metadata[self.label_name])
         if (y < 0).any():  # https://pandas.pydata.org/docs/reference/api/pandas.Index.get_indexer.html (return -1 if can't find)
             raise ValueError(f"Label values not in classes {list(self.classes)}")
-        return y
+        return pd.Series(y, index=self.metadata.index)
 
     def _infer_classes(self) -> np.ndarray:
         labels = np.unique(self.metadata[self.label_name].to_numpy())
@@ -91,12 +93,7 @@ class Dataset:
         return np.concatenate([labels[~is_pos], labels[is_pos]])
 
     def subset(self, samples) -> "Dataset":
-        return Dataset(abundance=self.abundance.loc[:, samples],
-                       metadata=self.metadata.loc[samples],
-                       label_name=self.label_name,
-                       on_mismatch=self.on_mismatch,
-                       pos_label=self.pos_label,
-                       classes=self.classes)
+        return replace(self, abundance=self.abundance.loc[:, samples], metadata=self.metadata.loc[samples])
 
     def where(self, **kwargs) -> "Dataset":   
         # samples with metadata[column] == value for every column=value given, e.g. where(Type="Mucosa")
@@ -104,6 +101,18 @@ class Dataset:
         for column, value in kwargs.items():
             keep &= (self.metadata[column] == value).to_numpy()
         return self.subset(self.metadata.index[keep])
+
+    def of_type(self, typ: str) -> "Dataset":
+        return self if typ == "Mix" else self.where(Type=typ)
+
+    def train_test(self, typ: str) -> tuple["Dataset", "Dataset"]:
+        d = self.of_type(typ)
+        train, test = d.split_samples_by_column(self.split_column, "1", "2", others="exclude")
+        return d.subset(train), d.subset(test)
+
+    def sets(self, typ: str) -> pd.Series:
+        """train / test / excluded for every sample of the type."""
+        return self.of_type(typ).metadata[self.split_column].map({"1": "train", "2": "test"}).fillna("excluded")
 
     def split_samples_by_column(self,
                                 column: str = "Split",
@@ -143,6 +152,19 @@ class Dataset:
         idx = self.metadata.index
         return [(idx[tr], idx[va]) for tr, va in cv.split(idx, self.y, groups=self.metadata[group])]
 
+    @staticmethod
+    def folds(train: "Dataset", 
+              k: int, 
+              repeats: int, 
+              seed: int) -> dict[str, tuple[pd.Index, pd.Index]]:
+        # returns {"r<repeat>f<fold>": (fold training samples, validation samples)}
+        
+        """{"r<repeat>f<fold>": (fold training samples, validation samples)}: repeats x k folds, stratified by Status,
+        grouped by subject; repeat r (1-based) uses seed + r - 1."""
+        return {f"r{r + 1}f{i + 1}": tv 
+                for r in range(repeats) 
+                for i, tv in enumerate(train.grouped_kfold(k, seed + r))}
+    
     def get_cv_index_by_column(self, column: str = "Fold") -> List[Tuple[np.ndarray, np.ndarray]]:
         # pre-defined folds stored in a metadata column: each distinct value is held out once
         # this returns [(train set, test set), ..., n folds]
@@ -159,9 +181,7 @@ class Dataset:
                 for v in sorted(values, key=str)]
 
 
-def read_table(file_path: Union[str, Path], 
-               encoding = Union[str, None],
-               **kwargs) -> pd.DataFrame:
+def read_table(file_path: Union[str, Path], encoding: Optional[str] = None, **kwargs) -> pd.DataFrame:
     # first column is used as index (feature IDs / sample IDs)
     suffix = Path(file_path).suffix.lower()
     if suffix in (".xlsx", ".xls"):
@@ -173,40 +193,32 @@ def read_table(file_path: Union[str, Path],
 
 def load_clr(clr_file_path: Union[str, Path],
              metadata_file_path: Union[str, Path],
+             split_column: str,
              label_name: str = "Status",
              on_mismatch: str = "raise",
              pos_label: Optional[str] = "OLP") -> Dataset:
     data = read_table(clr_file_path)
     metadata = read_table(metadata_file_path)
-
     data.columns = data.columns.astype(str)
     metadata.index = metadata.index.astype(str)
-
-    return Dataset(abundance=data,
-                   metadata=metadata,
-                   label_name=label_name,
-                   on_mismatch=on_mismatch,
-                   pos_label=pos_label)
+    return Dataset(abundance=data, metadata=metadata, split_column=split_column, label_name=label_name,
+                   on_mismatch=on_mismatch, pos_label=pos_label)
 
 
 def load_counts(counts_file_path: Union[str, Path],
                 metadata_file_path: Union[str, Path],
+                split_column: str,
                 label_name: str = "Status",
                 pos_label: Optional[str] = "OLP",
                 group: str = "subject_id") -> Dataset:
-
+    # raw counts (taxa x samples) + metadata read as strings, in the metadata's sample order; metadata samples
+    # without counts are dropped (warning); samples without a `group` value form their own group
     counts = read_table(counts_file_path, encoding="utf-8-sig")
     counts.columns = counts.columns.astype(str)
     metadata = read_table(metadata_file_path, encoding="utf-8-sig", dtype=str)
-    metadata = metadata.set_index(metadata.columns[0])
     if group not in metadata:
         warnings.warn(f"no '{group}' column, every sample is its own group")
         metadata[group] = metadata.index
     metadata[group] = metadata[group].fillna(pd.Series(metadata.index, index=metadata.index))
-
-    return Dataset(abundance=counts, 
-                   metadata=metadata, 
-                   label_name=label_name, 
-                   on_mismatch="intersection",
-                   pos_label=pos_label, 
-                   sample_order="metadata")
+    return Dataset(abundance=counts, metadata=metadata, split_column=split_column, label_name=label_name,
+                   on_mismatch="intersection", pos_label=pos_label, sample_order="metadata")
