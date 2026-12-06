@@ -1,4 +1,3 @@
-from __future__ import annotations
 import warnings
 from pathlib import Path
 from dataclasses import dataclass
@@ -54,7 +53,7 @@ class Index:
 
     @classmethod
     def from_importance(cls, table: pd.DataFrame, cut: float, importance: str, up_col: str, down_col: str,
-                        name: str, up_label: str = "up", down_label: str = "down", inclusive: bool = True) -> Index:
+                        name: str, up_label: str = "up", down_label: str = "down", inclusive: bool = True) -> "Index":
         """Markers = taxa (table index) with importance >= cut (> cut if not inclusive); a marker is "up" if
         table[up_col] > table[down_col] (e.g. its mean CLR in disease > in health), else "down"."""
         imp = table[importance]

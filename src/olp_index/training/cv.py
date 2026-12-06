@@ -1,12 +1,3 @@
-"""Repeated grouped k-fold CV of the random forest (DS selection) on each type's training split.
-
-Every setting x fold forest is fitted in R (models/rf.py). Each is scored on its validation fold by
-  index_auroc  AUROC of the DS index (DS = MDA > cut, direction from the fold's training samples)
-  rf_auroc     AUROC of the forest's own predicted probability
-Test samples are never used.
-"""
-from __future__ import annotations
-
 import itertools
 from pathlib import Path
 

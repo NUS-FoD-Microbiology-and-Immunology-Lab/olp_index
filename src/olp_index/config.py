@@ -1,7 +1,3 @@
-"""Defaults for the CLI: config/defaults.toml, overridden by config/local.toml (git-ignored), an optional --config
-file, then the env vars in ENV."""
-from __future__ import annotations
-
 import os
 import tomllib
 from pathlib import Path

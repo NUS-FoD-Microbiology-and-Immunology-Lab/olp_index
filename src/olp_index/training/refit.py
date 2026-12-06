@@ -1,12 +1,3 @@
-"""Fit RF settings on each type's whole training split, select the DS and score them on its test split.
-
-The settings are either chosen from cv_tune_rf's summary (choose), two per type:
-  index  the top-ranked setting x cut by validation index AUROC
-  rf     the setting with the best validation rf AUROC, at that setting's best-ranked index cut
-or given (given_choices). refit_lr fits the LR (models/lr.py) on the CLR of a DS table at the chosen (or given) C.
-"""
-from __future__ import annotations
-
 import json
 import shutil
 from pathlib import Path

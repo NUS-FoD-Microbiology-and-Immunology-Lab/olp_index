@@ -1,10 +1,3 @@
-"""The LR on the CLR of the DS: standardiser -> ridge logistic regression, balanced class weights; only C is tuned.
-
-Fit it on a samples x features DataFrame: the pipeline keeps the feature names (feature_names_in_), so a saved model
-knows its columns.
-"""
-from __future__ import annotations
-
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline, make_pipeline
