@@ -2,24 +2,18 @@
 # Data folders come from config/local.toml (paths.data_dir, paths.results_dir), file names from config/defaults.toml.
 
 [paths]
-data_dir = ""                                              # OLP data folder (local.toml / OLP_DATA_DIR)
-results_dir = "results"                                    # CLI output root (local.toml / OLP_RESULTS_DIR)
-counts = "merged/counts_merged.csv"                        # under data_dir: raw counts, taxa x samples
-metadata = "merged/metadata_merged.csv"                    # under data_dir
-original_counts = "Full count table.csv"                   # under data_dir: original submission tables
-original_metadata = "metadata.csv"
+data_dir = ""                                              # OLP data folder (default)
+results_dir = "results"                                    # CLI output root (default)
+counts = "counts.csv"                                      # under data_dir: raw counts, taxa x samples
+metadata = "metadata.csv"                                  # under data_dir: sample metadata (README: Input files)
 
 [split]
-ratio = "75:25"                 # train : test, column split_75_25 (1 = train, 2 = test, 0 = excluded)
-seed = 42                       # subject shuffle per stratum (Type x BioProject x Status)
-# mucosa controls of this project: test = exactly the ones in test of the original submission ("Original Set" = 2)
-fixed_test_controls = { Type = "Mucosa", BioProject = "PRJNA1043432", Status = "Control" }
-# samples set to 0 (never trained on, never scored)
-exclude = [{ Type = "Saliva", BioProject = "PRJNA266382", Status = "Control" }]
+ratio = "75:25"                 # names the metadata split column: split_75_25 (1 = train, 2 = test, 0 = excluded)
 
-[cv]                            # subject-grouped, status-stratified folds of the training samples
+[cv]                            # status-stratified folds, grouped by [cv] group, of the training samples
+group = "profile_match_id"      # metadata column of the CV / split groups. Samples with matching sequencing profiles share an ID. The original studies do not report whether they come from the same participant, so both samples are kept (not merged) and always placed on the same side of the train/test split and of every CV fold.
 k = 5
-repeats = 3                     # repeat r uses fold seed fold_seed + r
+repeats = 3                     # repeat r uses fold seed fold_seed + r - 1 (like 42, 42+1, 42+2)
 fold_seed = 42
 
 [rf]                            # MicrobiomeAnalyst RF replica (R, randomForest 4.7-1.2 in docker image olp-rf:1.0)
@@ -34,18 +28,15 @@ docker_image = "olp-rf:1.0"
 rscript = "docker"              # or a path to Rscript with randomForest 4.7-1.2 installed
 
 [ds]
-# DS = taxa with MDA > cut; tuned for the index (and for the cross-niche LRs) by mean CV AUROC
+# DS = taxa with MDA > cut; tuned with the RF setting by the index's mean CV AUROC (the LRs use the index's DS)
 cuts = ["0.0005", "0.001", "0.0015", "0.002", "0.0025", "0.003"]
-clr_pseudocount = 0.5           # CLR = log(count + 0.5) - per-sample mean over all taxa
 
-[lr]                            # standardiser -> ridge LR, class_weight "balanced"; only C is tuned (same folds as [cv])
-C = [1e-5, 3.1622776601683795e-5, 1e-4, 3.1622776601683794e-4, 1e-3, 3.1622776601683794e-3, 1e-2,
-     3.162277660168379e-2, 0.1, 0.31622776601683794, 1.0, 3.1622776601683795, 10.0, 31.622776601683793, 100.0,
-     316.22776601683796, 1000.0]
+[lr]
+# C: 10^-5, ..., 10^3 in quarter-log10 steps (10 ** (e / 4) for e = -20 .. 12, these values are precomputed elsewhere)
+C = [1e-05, 1.778279410038923e-05, 3.1622776601683795e-05, 5.623413251903491e-05, 0.0001, 0.00017782794100389227,
+     0.00031622776601683794, 0.0005623413251903491, 0.001, 0.0017782794100389228, 0.0031622776601683794,
+     0.005623413251903491, 0.01, 0.01778279410038923, 0.03162277660168379, 0.05623413251903491, 0.1,
+     0.1778279410038923, 0.31622776601683794, 0.5623413251903491, 1.0, 1.7782794100389228, 3.1622776601683795,
+     5.623413251903491, 10.0, 17.78279410038923, 31.622776601683793, 56.23413251903491, 100.0, 177.82794100389228,
+     316.22776601683796, 562.341325190349, 1000.0]
 max_iter = 5000
-
-[report]
-n_boot = 2000                   # bootstrap resamples of the AUROC CI
-seed = 0                        # one generator, consumed in the order of overview.csv
-metadata_columns = ["BioProject", "Country", "Status", "Type", "Group", "subject_id", "subject_n_samples",
-                    "run_accession", "sample_accession", "experiment_accession", "instrument_model", "library_layout"]

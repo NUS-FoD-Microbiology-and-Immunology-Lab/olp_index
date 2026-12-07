@@ -1,4 +1,6 @@
 # Copy to config/local.toml (git-ignored) and set the folders of this machine.
 [paths]
-data_dir = "/path/to/olp/data"          # holds merged/counts_merged.csv, merged/metadata_merged.csv, ...
-results_dir = "/path/to/results"       # output root of the olp-index commands
+data_dir = "/path/to/olp/data"          # holds the two input files below (see README: Input files)
+results_dir = "results"                # output root of the olp-index commands (the README paths assume "results")
+counts = "counts.csv"                  # raw counts, taxa x samples
+metadata = "metadata.csv"              # sample metadata
