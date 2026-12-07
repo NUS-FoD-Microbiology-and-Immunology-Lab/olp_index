@@ -28,6 +28,8 @@ def get_parser(cfg: dict) -> argparse.ArgumentParser:
     data.add_argument("--label", default="Status", help="label column of the metadata")
     data.add_argument("--pos-label", default="OLP", help="label value of the positive class")
     data.add_argument("--split-column", default=split_column(cfg), help="train / test column (1 = train, 2 = test)")
+    data.add_argument("--group", default=cv["group"], help="metadata column of the CV groups: samples with matching "
+                                                           "profiles share an ID and stay on one side of every fold")
 
     r = argparse.ArgumentParser(add_help=False)
     r.add_argument("--min-count", type=int, default=rf["min_count"])
@@ -77,8 +79,12 @@ def get_parser(cfg: dict) -> argparse.ArgumentParser:
     c.add_argument("--name", default="OLP_index", help="column of the index values")
     c.add_argument("--output", type=Path, default=out / "index_values.csv")
 
-    s = sub.add_parser("search_lr", parents=[common, data, folds], help="CV of the LR's C on the CLR of a DS table")
-    s.add_argument("--ds", type=Path, required=True, help="DS table (fit_rf's ds.csv): its features are the LR's")
+    s = sub.add_parser("search_lr", parents=[common, data, r, folds], help="CV of the LR's C on the CLR of a DS table")
+    s.add_argument("--ds", type=Path, required=True, help="DS table (fit_rf's ds.csv): its features are the LR's; the "
+                                                           "setting.json next to it gives the RF of the per-fold DS")
+    s.add_argument("--fixed-ds", action="store_true",
+                   help="use the --ds features in every fold instead of per-fold DS (no setting.json needed; the CV "
+                        "AUROC is optimistic when the LR's samples overlap the RF's training samples)")
     s.add_argument("--types", nargs="+", default=TYPES, choices=TYPES, help="samples the LR is fitted on")
     s.add_argument("--C", type=float, nargs="+", default=lr["C"])
     s.add_argument("--max-iter", type=int, default=lr["max_iter"])
@@ -101,7 +107,7 @@ def get_parser(cfg: dict) -> argparse.ArgumentParser:
 def _load(args, p: argparse.ArgumentParser) -> Dataset:
     if args.counts is None or args.metadata is None:
         p.error("no data: set paths.data_dir in config/local.toml or pass --counts and --metadata")
-    return load_counts(args.counts, args.metadata, args.split_column, args.label, args.pos_label)
+    return load_counts(args.counts, args.metadata, args.split_column, args.label, args.pos_label, args.group)
 
 
 def _save_args(args, **extra) -> None:
@@ -160,10 +166,22 @@ def _ds_features(path: Path) -> list[str]:
     return list(read_table(path, encoding="utf-8-sig").index)
 
 
+def _rf_setting(ds: Path, p) -> dict:
+    """The RF setting and cut of a fit_rf DS table, from the setting.json next to it."""
+    path = ds.parent / "setting.json"
+    if not path.exists():
+        p.error(f"no {path}: per-fold DS need fit_rf's setting.json next to the DS table (or pass --fixed-ds)")
+    setting = json.loads(path.read_text())
+    if missing := [k for k in ["Type", *RF_PARAMS, "cut"] if k not in setting]:
+        p.error(f"{path} lacks {missing}")
+    return setting
+
+
 def search_lr(args, p) -> None:
-    _save_args(args)
+    rf_setting = None if args.fixed_ds else _rf_setting(args.ds, p)
+    _save_args(args, rf_setting=rf_setting)
     summary = cv_tune_lr(_load(args, p), _ds_features(args.ds), args.output_dir, args.C, args.types,
-                         args.repeats, args.k, args.fold_seed, args.max_iter)
+                         args.repeats, args.k, args.fold_seed, args.max_iter, rf_setting, args)
     print(summary[summary["rank"] <= 3].round(3).to_string(index=False))
     print(f"-> {args.output_dir}")
 

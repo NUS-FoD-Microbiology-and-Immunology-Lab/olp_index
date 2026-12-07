@@ -13,7 +13,7 @@ from ..models.rf import fit_rf
 from ..plot import cut_label, plot_roc
 from .cv import RF_PARAMS
 
-INDEX_COLUMNS = ["Type", "Status", "BioProject", "subject_id"]
+INDEX_COLUMNS = ["Type", "Status", "BioProject"]   # + the dataset's group column
 
 
 def choose(summary: pd.DataFrame, types: list[str]) -> dict[tuple[str, str], pd.Series]:
@@ -35,8 +35,9 @@ def given_choices(types: list[str], params: dict, cut: str) -> dict[tuple[str, s
 
 def _sample_table(typ: str, sets: dict[str, Dataset], scores: pd.Series, column: str) -> pd.DataFrame:
     """Score of every train / test sample, with its metadata."""
-    return pd.concat([d.metadata[INDEX_COLUMNS].assign(set=name, model=typ, **{column: scores.loc[d.metadata.index]})
-                      [["set", "model", *INDEX_COLUMNS, column]]
+    cols = [*INDEX_COLUMNS, next(iter(sets.values())).group]
+    return pd.concat([d.metadata[cols].assign(set=name, model=typ, **{column: scores.loc[d.metadata.index]})
+                      [["set", "model", *cols, column]]
                       for name, d in sets.items()]).rename_axis("sample")
 
 
@@ -60,11 +61,16 @@ def refit_rf(dataset: Dataset,
              rf_run_args,
              chosen: bool = True,
              min_cut: dict[str, float] | None = None) -> pd.DataFrame:
-    """Fit every choice; write final/<type>/ (index choices), final_rf/<type>/ (rf choices) and best_settings.csv.
+    """
+    Fit every choice, write final/<type>/ (index choices), final_rf/<type>/ (rf choices) and best_settings.csv.
 
-    Each folder: rf_model.rds, importance.csv, ds.csv (the Index table, see Index.from_ds), index.csv,
-    rf_test_pred.csv, roc_curve.csv, roc.png, setting.json. chosen: the choices come from the CV (False: given
-    settings). Returns best_settings."""
+    Each folder: rf_model.rds, importance.csv, ds.csv (the Index table, see Index.from_ds), index.csv, rf_test_pred.csv, 
+    roc_curve.csv, roc.png, setting.json. 
+    
+    chosen: the choices come from the CV (False: given settings). 
+    
+    Returns best_settings.
+    """
     splits = {typ: dataset.train_test(typ) for typ, _ in choices}
     params, samples = [], []
     for (typ, crit), c in choices.items():
@@ -127,9 +133,14 @@ def refit_lr(dataset: Dataset,
              out_dir: Path,
              chosen: bool = True,
              max_iter: int = 5000) -> pd.DataFrame:
-    """Fit the LR at choices[type].C on the type's whole training split; write <type>/ (lr_model.joblib, coef.csv,
-    pred.csv, roc_curve.csv, roc.png, setting.json) and best_settings.csv. choices: {type: cv_tune_lr summary row, or
-    a Series with only C, then chosen=False}. Returns best_settings."""
+    """
+    Fit the LR at choices[type].C on the type's whole training split
+    Write <type>/ (lr_model.joblib, coef.csv, pred.csv, roc_curve.csv, roc.png, setting.json) and best_settings.csv. 
+    
+    choices: {type: cv_tune_lr summary row, or a Series with only C, then chosen=False}. 
+    
+    Returns best_settings as a DataFrame.
+    """
     x = lr_features(dataset.abundance, features)
     rows = []
     for typ, c in choices.items():

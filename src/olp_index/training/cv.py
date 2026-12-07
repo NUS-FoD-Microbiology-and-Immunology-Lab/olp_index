@@ -113,9 +113,9 @@ def cv_tune_rf(dataset: Dataset,
         params += p
         samples += s
         splits.append(_splits(typ, dataset.of_type(typ).metadata.index, train, test, folds[typ]))
-        shared = set(train.metadata.subject_id) & set(test.metadata.subject_id)
+        shared = set(train.metadata[dataset.group]) & set(test.metadata[dataset.group])
         print(f"{typ}: train {len(train.metadata)} (OLP {train.y.sum()}), test {len(test.metadata)} "
-              f"(OLP {test.y.sum()})" + (f"; {len(shared)} subjects in both" if shared else ""))
+              f"(OLP {test.y.sum()})" + (f"; {len(shared)} {dataset.group}s in both" if shared else ""))
     pd.concat(splits).to_csv(out_dir / "splits.csv", index=False)
 
     imp, pred = fit_rf(dataset.abundance, pd.concat(samples, ignore_index=True), pd.DataFrame(params),
@@ -135,6 +135,34 @@ def cv_tune_rf(dataset: Dataset,
     return cv_folds, summary
 
 
+def _lr_fold_ds(dataset: Dataset, folds: dict[str, dict], rf_setting: dict, rf_run_args, work_dir: Path,
+                clr: pd.DataFrame) -> dict[tuple[str, str], list[str]]:
+    """{(type, fold): DS} of fold forests that never see the fold's validation groups (dataset.group).
+
+    For an LR fitted on samples of type S with the DS of an RF of type T = rf_setting["Type"]: in each fold (t, v) of
+    S's training samples, the T forest (rf_setting's prevalence, iqr, ntree, mtry) is fitted on T's training samples
+    whose group is not in v, and the DS are its features with MDA > rf_setting["cut"]. Same niche (S = T) this is the
+    search_rf forest of the fold (t_rf = t); cross niche it leaves out the LR's validation groups.
+    """
+    rf_train, _ = dataset.train_test(rf_setting["Type"])
+    group, labels = dataset.metadata[dataset.group], dataset.metadata[dataset.label_name]
+    params, samples, t_rf = [], [], {}
+    for typ, typ_folds in folds.items():
+        for fold, (t, v) in typ_folds.items():
+            val_groups = set(group.loc[v])
+            ids = pd.Index([s for s in rf_train.metadata.index if group.loc[s] not in val_groups])
+            job = f"{typ}|{fold}"
+            t_rf[job] = ids
+            params.append({"job": job, **{p: rf_setting[p] for p in RF_PARAMS}})
+            samples += [pd.DataFrame({"job": job, "sample": s, "label": labels.loc[s].to_numpy(), "role": role})
+                        for s, role in ((ids, "train"), (v, "predict"))]
+    imp, _ = fit_rf(dataset.abundance, pd.concat(samples, ignore_index=True), pd.DataFrame(params), work_dir,
+                    rf_run_args, "lr_cv")
+    return {tuple(job.split("|")): list(select_ds(g.set_index("feature").mda, clr, dataset.subset(t_rf[job]),
+                                                  str(rf_setting["cut"])).index)
+            for job, g in imp.groupby("job")}
+
+
 def cv_tune_lr(dataset: Dataset,
                features: list[str],
                out_dir: Path,
@@ -143,24 +171,44 @@ def cv_tune_lr(dataset: Dataset,
                repeats: int = 3,
                k: int = 5,
                fold_seed: int = 42,
-               max_iter: int = 5000) -> pd.DataFrame:
-    """CV of the LR (models/lr.py) on the CLR of the given features over every C, on each type's training split
-    (the folds of cv_tune_rf). Ranked per type by the mean validation AUROC (ties: lower SD, smaller C).
-    Writes cv_folds.csv and cv_summary.csv; returns the summary."""
-    x = lr_features(dataset.abundance, features)
+               max_iter: int = 5000,
+               rf_setting: dict | None = None,
+               rf_run_args=None) -> pd.DataFrame:
+    """CV of the LR (models/lr.py) over every C, on each type's training split (the folds of cv_tune_rf). Ranked per
+    type by the mean validation AUROC (ties: lower SD, smaller C). Writes cv_folds.csv and cv_summary.csv; returns
+    the summary.
+
+    rf_setting (the setting.json of fit_rf: Type, prevalence, iqr, ntree, mtry, cut): the DS of every fold come from a
+    fold forest that never saw the fold's validation groups (_lr_fold_ds), so no validation sample takes part in
+    choosing the LR's features. None: the given features in every fold (they were chosen with all training samples,
+    so the CV AUROC is optimistic when the LR's samples overlap the RF's).
+    """
+    clr = to_clr(dataset.abundance)
+    trains = {typ: dataset.train_test(typ)[0] for typ in types}
+    folds = {typ: Dataset.folds(trains[typ], k, repeats, fold_seed) for typ in types}
+    if rf_setting is None:
+        x = lr_features(dataset.abundance, features)
+        fold_ds = None
+    else:
+        fold_ds = _lr_fold_ds(dataset, folds, rf_setting, rf_run_args, out_dir / "r_work", clr)
     rows = []
     for typ in types:
-        train, _ = dataset.train_test(typ)
-        y = train.y
-        for fold, (t, v) in Dataset.folds(train, k, repeats, fold_seed).items():
+        y = trains[typ].y
+        for fold, (t, v) in folds[typ].items():
+            if fold_ds is not None:
+                feats = fold_ds[(typ, fold)]
+                if not feats:
+                    raise ValueError(f"{typ} {fold}: the fold forest has no DS at cut {rf_setting['cut']}")
+                x = clr.loc[feats].T
+            n_ds = x.shape[1]
             for C in Cs:
                 prob = make_lr(C, max_iter).fit(x.loc[t], y.loc[t]).predict_proba(x.loc[v])[:, 1]
-                rows.append({"Type": typ, "repeat": fold.split("f")[0], "fold": fold, "C": C,
+                rows.append({"Type": typ, "repeat": fold.split("f")[0], "fold": fold, "C": C, "n_ds": n_ds,
                              "auroc": roc_auc_score(y.loc[v], prob)})
     cv_folds = pd.DataFrame(rows)
     summary = (cv_folds.groupby(["Type", "C"])
                .agg(auroc_mean=("auroc", "mean"), auroc_median=("auroc", "median"), auroc_sd=("auroc", "std"),
-                    n_folds=("auroc", "count"))
+                    n_folds=("auroc", "count"), n_ds_mean=("n_ds", "mean"))
                .reset_index()
                .sort_values(["Type", "auroc_mean", "auroc_sd", "C"], ascending=[True, False, True, True]))
     summary["rank"] = summary.groupby("Type").cumcount() + 1

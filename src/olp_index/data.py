@@ -60,6 +60,7 @@ class Dataset:
     classes: Optional[np.ndarray] = None
     sample_order: str = "abundance"
     clr_pseudocount: float = 0.5
+    group: str = "profile_match_id"   # metadata column of the CV / split groups (samples with matching profiles)
 
     def __post_init__(self):
         _validate_data(self)
@@ -145,12 +146,12 @@ class Dataset:
                              f"e.g. {unknown.head().to_dict()}")
         return split.index[split == train_value], split.index[split == test_value]
 
-    def grouped_kfold(self, k: int = 5, seed: int = 42, group: str = "subject_id") -> List[Tuple[pd.Index, pd.Index]]:
-        # (train, validation) sample IDs of k folds stratified by the label and grouped by metadata[group] (a group,
-        # e.g. a subject, is never on both sides); shuffled, so it depends on the sample order
+    def grouped_kfold(self, k: int = 5, seed: int = 42, group: Optional[str] = None) -> List[Tuple[pd.Index, pd.Index]]:
+        # (train, validation) sample IDs of k folds stratified by the label and grouped by metadata[group] (default
+        # self.group; a group is never on both sides); shuffled: the folds depend on the sorted order of the group labels
         cv = StratifiedGroupKFold(n_splits=k, shuffle=True, random_state=seed)
         idx = self.metadata.index
-        return [(idx[tr], idx[va]) for tr, va in cv.split(idx, self.y, groups=self.metadata[group])]
+        return [(idx[tr], idx[va]) for tr, va in cv.split(idx, self.y, groups=self.metadata[group or self.group])]
 
     @staticmethod
     def folds(train: "Dataset", 
@@ -160,7 +161,7 @@ class Dataset:
         # returns {"r<repeat>f<fold>": (fold training samples, validation samples)}
         
         """{"r<repeat>f<fold>": (fold training samples, validation samples)}: repeats x k folds, stratified by Status,
-        grouped by subject; repeat r (1-based) uses seed + r - 1."""
+        grouped by train.group; repeat r (1-based) uses seed + r - 1."""
         return {f"r{r + 1}f{i + 1}": tv 
                 for r in range(repeats) 
                 for i, tv in enumerate(train.grouped_kfold(k, seed + r))}
@@ -210,15 +211,17 @@ def load_counts(counts_file_path: Union[str, Path],
                 split_column: str,
                 label_name: str = "Status",
                 pos_label: Optional[str] = "OLP",
-                group: str = "subject_id") -> Dataset:
+                group: str = "profile_match_id") -> Dataset:
     # raw counts (taxa x samples) + metadata read as strings, in the metadata's sample order; metadata samples
     # without counts are dropped (warning); samples without a `group` value form their own group
     counts = read_table(counts_file_path, encoding="utf-8-sig")
     counts.columns = counts.columns.astype(str)
     metadata = read_table(metadata_file_path, encoding="utf-8-sig", dtype=str)
     if group not in metadata:
-        warnings.warn(f"no '{group}' column, every sample is its own group")
+        warnings.warn(f"metadata has no group column '{group}': every sample is its own group. The CV folds (and so "
+                      f"the chosen settings, DS and scores) will differ from the published results; set [cv] group "
+                      f"or --group to the column of samples with matching profiles to reproduce them", stacklevel=2)
         metadata[group] = metadata.index
     metadata[group] = metadata[group].fillna(pd.Series(metadata.index, index=metadata.index))
     return Dataset(abundance=counts, metadata=metadata, split_column=split_column, label_name=label_name,
-                   on_mismatch="intersection", pos_label=pos_label, sample_order="metadata")
+                   on_mismatch="intersection", pos_label=pos_label, sample_order="metadata", group=group)
