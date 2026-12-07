@@ -100,10 +100,6 @@ Put both files in `data_dir` (file names set in `config/local.toml`):
    uv run olp-index calc_ps --config config/local.toml --model results/lr_fit_mixDS/mix/lr_model.joblib --output results/ps_values_mixDS_mixLR.csv
    ```
 
-Steps 3 and 6 score every sample of a count table (also new data). For the training / test samples, `fit_rf` and
-`fit_lr` already write the values with `set`, `Status`, `Type` and `profile_match_id`:
-`results/rf_fit/final/<type>/index.csv` and `results/lr_fit_<ds>DS/<type>/pred.csv`.
-
 
 ## Citation
 
