@@ -17,7 +17,10 @@ def fit_rf(counts,
            run_args, 
            tag: str,
            save_models: bool = False) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """Fit one forest per params row in R; with save_models, row i (1-based) is saved as <tag>_model_<i>.rds."""
+    """
+    Fit one forest per params row in R
+    With save_models = True, row i (1-based) is saved as <tag>_model_<i>.rds.
+    """
     work_dir.mkdir(parents=True, exist_ok=True)
     used = list(dict.fromkeys(samples["sample"]))
     counts[used].to_csv(work_dir / "counts.csv")

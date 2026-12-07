@@ -12,7 +12,10 @@ def make_lr(C: float, max_iter: int = 5000, random_state: int = 42) -> Pipeline:
 
 
 def coefficients(model: Pipeline) -> pd.DataFrame:
-    """Per feature: coef (per SD of the feature, as fitted) and coef_per_clr_unit; last row (intercept)."""
+    """
+    Per feature: coef (per SD of the feature, as fitted) and coef_per_clr_unit (for CLR input)
+    The last row is intercept.
+    """
     scaler, lr = model[0], model[-1]
     coef = pd.Series(lr.coef_[0], index=model.feature_names_in_)
     per_unit = coef / scaler.scale_
@@ -23,8 +26,11 @@ def coefficients(model: Pipeline) -> pd.DataFrame:
 
 
 def lr_features(abundance: pd.DataFrame, feats: list[str], unit: str = "count") -> pd.DataFrame:
-    """samples x feats from a taxa x samples table of counts (CLR over all its taxa, as in training; feats absent
-    from the table are zero counts) or of CLR values (unit "clr"; absent feats are an error)."""
+    """
+    Returns samples x features from a taxa x samples table of 
+    1. counts (CLR over all its taxa, as in training, features absent from the table are zero counts) or 
+    2. of CLR values (unit = "clr", absent features are an error).
+    """
     missing = [f for f in feats if f not in abundance.index]
     if unit == "count":
         if missing:
